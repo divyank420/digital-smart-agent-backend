@@ -99,6 +99,7 @@ Route::middleware('cors')->group(function () {
             Route::post('accounts',  'getDopAccounts');
             Route::post('lots',  'lots');
             Route::post('lots-creation',  'lotsCreation');
+            Route::post('generate-batch-no',  'generateBatchNo');
         });
 
         /* Bank Accounts */
@@ -140,11 +141,14 @@ Route::middleware('cors')->group(function () {
         return redirect()->route('rm.complete_month_report', $request->all());
     });
 
+    
     Route::get('update-customer-password', function () {
         SavingCustomer::query()->update([
             'password' => Hash::make('User@123'),
         ]);
     });
+
+    
     Route::prefix('agent')->group(function () {
         //Route::any('dashboard', [AdminDashboardController::class, 'dashboard']);
         Route::get('/get-denomination',  [DenominationController::class, 'getDenominationList'])->name('getDenominationList');

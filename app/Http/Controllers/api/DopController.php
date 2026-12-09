@@ -5,6 +5,7 @@ namespace App\Http\Controllers\api;
 use App\Helper\Helper;
 use App\Http\Controllers\Controller;
 use App\Models\DopAccount;
+use App\Models\DopSyncBatch;
 use App\Models\DopLot;
 use App\Models\DopLotItem;
 use Carbon\Carbon;
@@ -269,7 +270,7 @@ class DopController extends Controller
             return Helper::sendResponse('Accounts List', 1, $data);
         } else {
             $accounts = $request->type == 'all'  ? $accountsQuery->get() : $accountsQuery->paginate(10);
-            return Helper::sendResponse('Accounts List', 1, $accounts, ['generated_lot_no' => $generatedlotNo,'lotSequence'=>$lotSequence]);
+            return Helper::sendResponse('Accounts List', 1, $accounts, ['generated_lot_no' => $generatedlotNo, 'lotSequence' => $lotSequence]);
         }
     }
 
@@ -344,5 +345,33 @@ class DopController extends Controller
                 DopLotItem::insert($items);
             }
         });
+    }
+
+    public function deleteLot(Request $request) {}
+
+    public function generateBatchNo(Request $request)
+    {
+        $batch = DopSyncBatch::where('company_id', $request->company_id)
+            ->where('agent_id', $request->agent_key)
+            ->whereNull('completed_at')
+            ->latest()
+            ->first();
+
+        if (!$batch) {
+            $batch = DopSyncBatch::create([
+                'company_id' => $request->company_id,
+                'agent_id'   => $request->agent_key,
+                'batch_no'   => DopSyncBatch::generateBatchNo(),
+                'started_at' => now(),
+            ]);
+        }
+
+
+        $lots = DopLot::where('company_id', $request->company_id)
+            ->where('agent_id', $request->agent_key)
+            ->where('status', 'Draft')
+            ->update(['batch_id' => $batch->id]);
+            
+        Helper::sendResponse("Batch Generate Successful", 1, $batch);
     }
 }

@@ -20,6 +20,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Exception;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Facades\Validator;
 use Tymon\JWTAuth\Exceptions\JWTException;
@@ -92,9 +93,14 @@ class ApiController extends Controller
                     'value' => ''
                 ])->toArray();
 
-                $dop_agents = DopAgent::select('agent_name as label', 'id as value')
+                $agents = DopAgent::select('id', 'dop_id', 'agent_name', 'dop_password')
                     ->where('company_id', $user->company_id)
                     ->get();
+
+                $dop_agents = $agents->map(fn($agent) => [
+                    'label' => $agent->agent_name,
+                    'value' => $agent->id,
+                ]);
 
                 if ($dop_agents->count() > 1) {
                     $dop_agents->prepend([
@@ -104,12 +110,20 @@ class ApiController extends Controller
                 }
 
                 $dop_agents = $dop_agents->toArray();
+                $agent_secure_config = $agents->map(fn($agent) => [
+                    'id'           => $agent->id,
+                    'dop_id'       => $agent->dop_id,
+                    'agent_name'   => $agent->agent_name,
+                    'encrypted_dop_id' => base64_encode((string) $agent->dop_id),
+                    'dop_password' => base64_decode($agent->dop_password),
+                ])->values()->toArray();
                 $companySettings = SavingCompany::find($user->company_id);
                 $accounts = CompanyAccount::where('company_id', $user->company_id)->where('is_active', true)->get();
                 $user->agent_list = $agent_lists;
                 $user->accounts = $accounts;
                 $user->company_settings = $companySettings->settings ?? '';
                 $user->dop_agents = $dop_agents;
+                $user->agent_secure_config = $agent_secure_config;
             }
             if ($guard == 'customer') {
 
