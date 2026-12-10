@@ -5,8 +5,10 @@ namespace App\Http\Controllers\api;
 use App\Helper\Helper;
 use App\Http\Controllers\Controller;
 use App\Models\DopAccount;
-use App\Models\DopSyncBatch;
+use App\Models\DopAgent;
 use App\Models\DopLot;
+use App\Models\DopSyncBatch;
+
 use App\Models\DopLotItem;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
@@ -304,47 +306,52 @@ class DopController extends Controller
 
     public function lotsCreation(Request $request)
     {
-        Log::info($request->all());
+
         $dopAgentId = $request->dop_agent_id;
         $lots = $request->lots;
         $user = Auth::user();
+        try {
+            DB::transaction(function () use ($lots, $user, $dopAgentId) {
+                foreach ($lots as $lot) {
+                    $savedLot = DopLot::create([
+                        'company_id'      => $user->company_id,
+                        'agent_id'        => $dopAgentId,
+                        'lot_number'      => $lot['lot_no'],
+                        'lot_date'        => $lot['lot_date'] ?? date('Y-m-d'),
+                        'lot_remark'      => $lot['lot_remark'] ?? null,
 
-        DB::transaction(function () use ($lots, $user, $dopAgentId) {
-            foreach ($lots as $lot) {
-                $savedLot = DopLot::create([
-                    'company_id'      => $user->company_id,
-                    'agent_id'        => $dopAgentId,
-                    'lot_number'      => $lot['lot_no'],
-                    'lot_date'        => $lot['lot_date'] ?? date('Y-m-d'),
-                    'lot_remark'      => $lot['lot_remark'] ?? null,
+                        'total_accounts'  => count($lot['accounts']),
+                        'total_amount'    => $lot['total_amount'],
+                        'defaulter_amount'    => $lot['total_defaulter_amount'],
+                        'rebate_amount'    => $lot['total_rebate_amount'],
+                        'status'      => 'Draft',
+                    ]);
+                    $items = [];
 
-                    'total_accounts'  => count($lot['accounts']),
-                    'total_amount'    => $lot['total_amount'],
-                    'defaulter_amount'    => $lot['total_defaulter_amount'],
-                    'rebate_amount'    => $lot['total_rebate_amount'],
-                    'status'      => 'Draft',
-                ]);
-                $items = [];
-
-                foreach ($lot['accounts'] as $account) {
-                    $items[] = [
-                        'lot_id'         => $savedLot->id,
-                        'account_id'     => $account['id'],
-                        'account_number' => $account['account_no'],
-                        'customer_name'  => $account['account_name'],
-                        'aslaas_no'      => $account['aslaas_no'],
-                        'installment'    => $account['installments'],
-                        'defaulter_fee'  => $account['defaulter_fee'] ?? 0,
-                        'rebate_amount'  => $account['rebate_amount'] ?? 0,
-                        'amount'         => $account['monthly_amount'] * $account['installments'],
-                        'is_synced'      => false,
-                        'created_at'     => now(),
-                        'updated_at'     => now(),
-                    ];
+                    foreach ($lot['accounts'] as $account) {
+                        $items[] = [
+                            'lot_id'         => $savedLot->id,
+                            'account_id'     => $account['id'],
+                            'account_number' => $account['account_no'],
+                            'customer_name'  => $account['account_name'],
+                            'aslaas_no'      => $account['aslaas_no'],
+                            'installment'    => $account['installments'],
+                            'defaulter_fee'  => $account['defaulter_fee'] ?? 0,
+                            'rebate_amount'  => $account['rebate_amount'] ?? 0,
+                            'amount'         => $account['monthly_amount'] * $account['installments'],
+                            'is_synced'      => false,
+                            'created_at'     => now(),
+                            'updated_at'     => now(),
+                        ];
+                    }
+                    DopLotItem::insert($items);
                 }
-                DopLotItem::insert($items);
-            }
-        });
+            });
+            Helper::sendResponse("Lot Successfully create");
+        } catch (\Throwable $th) {
+            Log::info($th->getMessage());
+            Helper::sendResponse("Something went wrong", 0);
+        }
     }
 
     public function deleteLot(Request $request) {}
@@ -371,7 +378,86 @@ class DopController extends Controller
             ->where('agent_id', $request->agent_key)
             ->where('status', 'Draft')
             ->update(['batch_id' => $batch->id]);
-            
+
         Helper::sendResponse("Batch Generate Successful", 1, $batch);
+    }
+
+    public function syncUpdatedAslaasNo(Request $request)
+    {
+        $validated = $request->validate([
+            'agent_mid' => ['required', 'string'],
+            'batch_id' => ['nullable'],
+            'updated_records' => ['required', 'array'],
+            'updated_records.*.account_no' => ['required', 'string'],
+            'updated_records.*.aslaas_no' => ['nullable', 'string'],
+        ]);
+
+        $decodedAgentValue = base64_decode($validated['agent_mid'], true);
+
+        if ($decodedAgentValue === false || $decodedAgentValue === '') {
+            Helper::sendResponse('Invalid Agent.', 422);
+        }
+
+        $agentId = is_numeric($decodedAgentValue)
+            ? (int) $decodedAgentValue
+            : DopAgent::query()
+            ->where('dop_id', $decodedAgentValue)
+            ->value('id');
+
+        if (! $agentId) {
+            Helper::sendResponse('Agent not found for provided agent_mid.');
+        }
+
+        $records = collect($validated['updated_records'])
+            ->keyBy('account_no');
+
+        $accountNumbers = $records->keys()->all();
+
+        if (empty($accountNumbers)) {
+            Helper::sendResponse('Not Account found', 1, [
+                'updated_count' => 0,
+                'matched_count' => 0,
+            ]);
+        }
+        $updatedCount = 0;
+        $matchedCount = 0;
+
+        DB::transaction(function () use ($agentId, $accountNumbers, $records, &$updatedCount, &$matchedCount) {
+            $accounts = DopAccount::query()
+                ->where('agent_id', $agentId)
+                ->whereIn('account_no', $accountNumbers)
+                ->lockForUpdate()
+                ->get();
+
+            $matchedCount = $accounts->count();
+
+            foreach ($accounts as $account) {
+                $incoming = $records->get($account->account_no);
+                if (! $incoming) {
+                    continue;
+                }
+
+                $newAslaasNo = isset($incoming['aslaas_no'])
+                    ? trim((string) $incoming['aslaas_no'])
+                    : null;
+
+                if ($account->aslaas_no !== $newAslaasNo) {
+                    $account->update([
+                        'aslaas_no' => $newAslaasNo,
+                    ]);
+                    $updatedCount++;
+                }
+            }
+        });
+
+        Helper::sendResponse('Update successfull', 1, [
+            'matched_count' => $matchedCount,
+            'updated_count' => $updatedCount,
+        ]);
+    }
+
+    public function allLotSuccessfullyLinked(Request $request)
+    {
+        Log::info($request->all());
     }
 }

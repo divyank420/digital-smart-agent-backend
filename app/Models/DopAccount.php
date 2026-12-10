@@ -21,8 +21,8 @@ class DopAccount extends Model
         'pending_installment',
         'defaulter_installment',
         'last_deposit_date',
+        'aslaas_no',
         'maturity_date',
-        'maturity_status',
     ];
 
     protected $casts = [
@@ -36,5 +36,13 @@ class DopAccount extends Model
 
     public function agent(){
         return $this->belongsTo(DopAgent::class, 'agent_id', 'id');
+    }
+    
+    public function lotItems(){
+        return $this->hasMany(DopLotItem::class, 'account_id', 'id');
+    }
+    
+    public function aslaasRequest(){
+        return $this->hasOne(ChangeAslaasNoRequest::class, 'account_id', 'id');
     }
 }

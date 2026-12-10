@@ -100,6 +100,9 @@ Route::middleware('cors')->group(function () {
             Route::post('lots',  'lots');
             Route::post('lots-creation',  'lotsCreation');
             Route::post('generate-batch-no',  'generateBatchNo');
+            Route::post('generate-batch-no',  'generateBatchNo');
+            Route::post('sync-updated-aslaas-no', 'syncUpdatedAslaasNo');
+            Route::post('all-lot-successfully-linked', 'allLotSuccessfullyLinked');
         });
 
         /* Bank Accounts */

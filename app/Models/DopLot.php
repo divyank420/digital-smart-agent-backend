@@ -22,6 +22,7 @@ class DopLot extends Model
         'reference_no',
         'status',
         'synced_at',
+        'new_aslaas_no',
         'sync_error_log',
     ];
 
@@ -29,6 +30,7 @@ class DopLot extends Model
         'lot_date' => 'date',
         'synced_at' => 'datetime',
         'total_amount' => 'decimal:2',
+        'new_aslaas_no' => 'array',
     ];
 
     public function items()
