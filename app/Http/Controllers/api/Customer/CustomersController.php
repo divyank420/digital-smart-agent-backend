@@ -82,6 +82,33 @@ class CustomersController extends Controller
         Helper::sendResponse('Rm Detail', 1, $data);
     }
 
+    public function getRmEntries(Request $request)
+    {
+        Log::info($request->all());
+        $query = SavingRmEntries::query()
+            ->with([
+                'Agent',
+            ]);
+
+        if ($request->filled('rm_id')) {
+            $query->where('rm_id', $request->rm_id);
+        }
+        if ($request->filled('amount_type')) {
+            $query->where('amount_type', $request->amount_type);
+        }
+
+
+        $entries = $query->paginate(20);
+
+        // Transform paginated items in place so pagination metadata stays intact
+        $entries->getCollection()->transform(function (SavingRmEntries $entry) {
+            return $entry->formatData();
+        });
+
+
+        return Helper::sendResponse("Deposits Entries", 1, $entries);
+    }
+
     public function createCollectionRequest(Request $request)
     {
 

@@ -90,9 +90,6 @@ Route::middleware('cors')->group(function () {
 
         Route::post('update-company-config-settings', [ApiController::class, 'updateCompanyConfigSettings']);
 
-
-
-
         /* DOP Section API's */
         Route::prefix('dop')->controller(DopController::class)->group(function () {
             Route::post('dashboard',  'dopDashboard');
@@ -171,6 +168,7 @@ Route::prefix('customer')->group(function () {
             Route::get('dashboard', 'dashboard');
             Route::get('rm-accounts', 'getRmAccounts');
             Route::get('rm-detail', 'getRmDetail');
+            Route::post('rm-collection-entries', 'getRmEntries');
             Route::post('create-collection-request', 'createCollectionRequest');
         });
     });
