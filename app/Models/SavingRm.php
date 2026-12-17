@@ -27,7 +27,7 @@ class SavingRm extends Model
         'opening_month',
         'opening_year',
         'opening_balance',
-        'maturity_status',
+        'maturity_at',
         'status',
     ];
     protected $casts = [
@@ -87,6 +87,7 @@ class SavingRm extends Model
             'opening_balance' => $this->opening_balance,
             'total_deposit' => $this->current_month_deposit_amount,
             'status' => $this->status,
+            'maturity_at' => $this->maturity_at,
             'created_at' => $this->created_at,
             'updated_at' => $this->updated_at,
         ];

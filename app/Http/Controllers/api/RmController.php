@@ -61,7 +61,7 @@ class RmController extends Controller
 
                 $rmData->rm_code = 'RM-' . str_pad($rmData->id, 6, "0", STR_PAD_LEFT);
                 $rmData->save();
-                if(isset($request->opening_month) && isset($request->opening_year) && (isset($request->opening_balance) && $request->opening_balance > 0)){
+                if (isset($request->opening_month) && isset($request->opening_year) && (isset($request->opening_balance) && $request->opening_balance > 0)) {
                     SavingRmEntries::create([
                         'company_id'         => $user->company_id,
                         'user_id'            => $user->id,
@@ -115,6 +115,7 @@ class RmController extends Controller
         if ($validator->fails()) {
             $error = Helper::ValidationSet($validator->errors());
         }
+
         /* Customer Detail Save */
         $rmData = SavingRm::find($request->rm_id);
 
@@ -124,6 +125,14 @@ class RmController extends Controller
         // $rmData->opening_balance = $request->opening_balance;
         // $rmData->opening_month = $request->opening_month;
         // $rmData->opening_year = $request->opening_year;
+        
+        if ((int) $request->input('status') === 2) {
+            if (is_null($rmData->maturity_at)) {
+                $rmData->maturity_at = now();
+            }
+        } else {
+            $rmData->maturity_at = null;
+        }
 
         $rmData->fill($request->all());
         if ($rmData->save()) {

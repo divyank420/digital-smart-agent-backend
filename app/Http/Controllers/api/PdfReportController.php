@@ -12,6 +12,7 @@ use App\Helper\Helper;
 use App\Models\SavingCompany;
 use App\Models\SavingDenomination;
 use App\Models\SavingExpenses;
+use App\Services\YearlyRmReportService;
 use Barryvdh\DomPDF\Facade\Pdf;
 use Carbon\Carbon;
 use Excel;
@@ -203,5 +204,35 @@ class PdfReportController extends Controller
         return response()->streamDownload(function () use ($pdf) {
             echo $pdf->output();
         }, "CR-{$date}-{$now}.pdf");
+    }
+
+    public function allRmsYearlyReport(Request $request)
+    {
+        ini_set('memory_limit', '512M');
+        // $validated = $request->validate([
+        //     'year' => ['nullable', 'integer', 'min:2000', 'max:2100'],
+        //     'company_id' => ['nullable', 'integer', 'exists:saving_companies,id'],
+        // ]);
+        //$year = $validated['year'] ?? (int) now()->year;
+        //$companyId = Auth::user()->company_id;
+
+        $year = (int) now()->year;
+
+        $companyId = 1;
+
+        $reportData = (new YearlyRmReportService())->generate($companyId, $year);
+        $pdf = Pdf::loadView('pdf.rms-yearly-report', array_merge($reportData, [
+            'year' => $year,
+            'companyId' => $companyId,
+        ]));
+
+        $filename = "RMS-YEARLY-REPORT-{$year}.pdf";
+        return $pdf->stream($filename);
+
+        Helper::sendResponse('Yearly Report', 1, [
+            'company_id' => $companyId,
+            'year' => $year,
+            'data' => $report,
+        ]);
     }
 }

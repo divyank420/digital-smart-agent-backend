@@ -137,6 +137,7 @@ Route::middleware('cors')->group(function () {
     Route::get('customer-installment-report', [PdfReportController::class, 'getCustomerInstallmentReport']);
     Route::get('rm-months-deposits-report', [PdfReportController::class, 'rmMonthsDepositsReport']);
     Route::get('todays-report', [PdfReportController::class, 'todaysReport']);
+    Route::get('all-rms-yearly-report', [PdfReportController::class, 'allRmsYearlyReport']);
     Route::get('rm-current-month-deposit-report', function (Illuminate\Http\Request $request) {
         return redirect()->route('rm.complete_month_report', $request->all());
     });

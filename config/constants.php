@@ -4,6 +4,11 @@ return [
     'MANUAL_WHATSAPP_UPDATES' => 'Manual Whatsapp Updates',
     'AUTOMATED_EMAIL_ALERTS'  => 'Automated Email Alerts',
 
+    'RM_STATUS' => [
+        'INACTIVE'   => 0,
+        'ACTIVE' => 1,
+        'MATURED' => 2,
+    ],
     'statuses' => [
         'PENDING'   => 'Pending Approval',
         'COMPLETED' => 'Completed Successfully',

@@ -4,6 +4,7 @@ namespace App\Http\Controllers\api\Customer;
 
 use App\Helper\Helper;
 use App\Http\Controllers\Controller;
+use App\Models\DopAccount;
 use App\Models\FcmToken;
 use App\Models\RmUpiCollectionRequest;
 use App\Models\SavingRm;
@@ -11,6 +12,7 @@ use App\Models\SavingRmEntries;
 use App\Models\User;
 use App\Services\FcmTokenService;
 use App\Services\RmPaymentSummaryService;
+use Carbon\Carbon;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
@@ -29,19 +31,152 @@ class CustomersController extends Controller
 
     public function dashboard(Request $request)
     {
-        $rms_accounts = SavingRm::where('customer_id', $this->user->id)->pluck('id');
+        $customerId = $this->user->id;
+        $rmAccounts = SavingRm::where('customer_id', $this->user->id)->get();
+        $rmIds = $rmAccounts->pluck('id');
         //Helper::pushNotification($this->user,'Hello',"tetse");
-        $accounts_total = SavingRmEntries::with(['RmDetail:id,name,rm_code,monthly_amount,installment_amount,account_type,opening_balance,opening_month,opening_year,status'])->select([
-            'rm_id',
-            DB::raw('SUM(amount) as account_total'),
-        ])->whereIn('rm_id', $rms_accounts)->groupBy('rm_id')->get();
-        $recent_entries = SavingRmEntries::with('RmDetail:id,name')->whereIn('rm_id', $rms_accounts)->limit(5)->latest()->get();
+
+        $latestEntriesByRm = SavingRmEntries::whereIn('rm_id', $rmIds)
+            ->orderByDesc('payment_year')
+            ->orderByDesc('payment_month')
+            ->orderByDesc('entry_date')
+            ->orderByDesc('id')
+            ->get()
+            ->unique('rm_id')
+            ->keyBy('rm_id');
+
+        $totalsByRm = SavingRmEntries::whereIn('rm_id', $rmIds)
+            ->select('rm_id', DB::raw('SUM(amount) as total_deposit_amount'))
+            ->groupBy('rm_id')
+            ->pluck('total_deposit_amount', 'rm_id');
+
+        $accountsSummary = $rmAccounts->map(function (SavingRm $rm) use ($totalsByRm, $latestEntriesByRm) {
+            $totalDeposit = (float) ($totalsByRm[$rm->id] ?? 0);
+            $latestEntry  = $latestEntriesByRm->get($rm->id);
+
+            $defaulterInfo = $this->calculateDefaulterDetails($rm, $latestEntry);
+
+            return [
+                'rm_id'              => $rm->id,
+                'name'               => $rm->name,
+                'rm_code'            => $rm->rm_code,
+                'account_type'       => $rm->account_type,
+                'monthly_amount'     => (int) $rm->monthly_amount,
+                'installment_amount' => (int) $rm->installment_amount,
+                'opening_balance'    => (float) $rm->opening_balance,
+                'total_deposit'      => $totalDeposit,
+                'status'             => $rm->status,
+                'last_entry'         => $latestEntry ? [
+                    'id'           => $latestEntry->id,
+                    'amount'       => (float) $latestEntry->amount,
+                    'payment_month' => (int) $latestEntry->payment_month,
+                    'payment_year' => (int) $latestEntry->payment_year,
+                    'entry_date'   => $latestEntry->entry_date,
+                ] : null,
+                'is_defaulter'       => $defaulterInfo['is_defaulter'],
+                'missed_months'      => $defaulterInfo['missed_months'],
+                'defaulter_fee'      => $defaulterInfo['defaulter_fee'],
+            ];
+        })->values();
+
+        $overallTotalDeposit = $accountsSummary->sum('total_deposit');
+        $totalDefaulterFee   = $accountsSummary->sum('defaulter_fee');
+        $recentEntries = SavingRmEntries::with([
+            'RmDetail' => function ($q) {
+                $q->select('id', 'name', 'rm_code', 'account_type', 'status');
+            },
+            'Agent:id,username,name',
+        ])
+            ->whereIn('rm_id', $rmIds)
+            ->orderByDesc('entry_date')
+            ->orderByDesc('id')
+            ->limit(10)
+            ->get();
+        $dopAccounts = DopAccount::where('customer_id', $customerId)->get();
+
         $data = [
-            'accounts_total' => $accounts_total,
-            'recent_entries' => $recent_entries,
+            'total_deposit_amount' => $overallTotalDeposit,
+            'total_defaulter_fee'  => $totalDefaulterFee,
+            'accounts_total'       => $accountsSummary,
+            'recent_entries'       => $recentEntries,
+            'dop_accounts'         => $dopAccounts,
         ];
 
         return Helper::sendResponse("Dashboard Data", 1, $data);
+    }
+    private function calculateDefaulterDetails(
+        SavingRm $rm,
+        ?SavingRmEntries $latestEntry,
+        string $feeMode = 'compound_rate', // 'compound_rate' | 'doubling' | 'dop_linear'
+        float $monthlyPenaltyRatePercent = 1.0 // e.g., 1% per month for 'compound_rate' or DOP ₹1/₹100
+    ): array {
+        $now = Carbon::now();
+        $currentIndex = ($now->year * 12) + $now->month;
+
+        // 1. Identify last paid period from latest entry
+        if ($latestEntry && !empty($latestEntry->payment_year) && !empty($latestEntry->payment_month)) {
+            $lastYear  = (int) $latestEntry->payment_year;
+            $lastMonth = (int) $latestEntry->payment_month;
+        } elseif ($latestEntry && !empty($latestEntry->entry_date)) {
+            $entryDate = Carbon::parse($latestEntry->entry_date);
+            $lastYear  = $entryDate->year;
+            $lastMonth = $entryDate->month;
+        } else {
+            $lastYear  = (int) ($rm->opening_year ?: $now->year);
+            $lastMonth = (int) ($rm->opening_month ?: $now->month);
+        }
+
+        $lastPaidIndex = ($lastYear * 12) + $lastMonth;
+
+        // Prior missed months before the current month
+        $missedMonths = max(0, ($currentIndex - $lastPaidIndex) - 1);
+
+        $installment = (float) ($rm->installment_amount ?: $rm->monthly_amount);
+        $defaulterFee = 0.0;
+        $monthlyBreakdown = [];
+
+        if ($missedMonths > 0 && $installment > 0) {
+            $baseFee = ($installment / 100) * $monthlyPenaltyRatePercent; // e.g. ₹1 per ₹100
+
+            // Loop through each missed installment:
+            // Installment 1 (oldest) has been overdue for $missedMonths months,
+            // Installment 2 for ($missedMonths - 1) months, ..., newest for 1 month.
+            for ($i = 0; $i < $missedMonths; $i++) {
+                $monthsOverdue = $missedMonths - $i;
+
+                $feeForThisInstallment = match ($feeMode) {
+                    // Option A: True compound interest on each missed installment over $monthsOverdue
+                    // Installment * ((1 + r)^monthsOverdue - 1)
+                    'compound_rate' => $installment * (pow(1 + ($monthlyPenaltyRatePercent / 100), $monthsOverdue) - 1),
+
+                    // Option B: Doubling progression per overdue month (1, 2, 4, 8...)
+                    // $baseFee * 2^(monthsOverdue - 1)
+                    'doubling' => $baseFee * pow(2, $monthsOverdue - 1),
+
+                    // Option C: Standard India Post DOP cumulative rule (₹1 per ₹100 * monthsOverdue)
+                    default => $baseFee * $monthsOverdue,
+                };
+
+                $defaulterFee += $feeForThisInstallment;
+
+                $monthlyBreakdown[] = [
+                    'installment_no' => $i + 1,
+                    'months_overdue' => $monthsOverdue,
+                    'fee'            => round($feeForThisInstallment, 2),
+                ];
+            }
+        }
+
+        // Round to nearest rupee (DOP standard) or keep 2 decimals if preferred
+        $roundedFee = (int) round($defaulterFee, 0, PHP_ROUND_HALF_UP);
+
+        return [
+            'is_defaulter'      => $missedMonths > 0,
+            'is_discontinued'   => $missedMonths > 4,
+            'missed_months'     => $missedMonths,
+            'defaulter_fee'     => $roundedFee,
+            'fee_breakdown'     => $monthlyBreakdown,
+        ];
     }
 
     public function getRmAccounts(Request $request)
@@ -76,10 +211,31 @@ class CustomersController extends Controller
     public function getRmDetail(Request $request)
     {
         $request->validate(['rm_id' => 'required|integer']);
-        $rm = SavingRm::with(['company'])->where('id', $request->rm_id)->first();
+
+        $rm = SavingRm::with('company')->where('id', $request->rm_id)->first();
+
+        if (!$rm) {
+            return Helper::sendResponse('RM account not found', 0, null);
+        }
+
+        $latestEntryModel = SavingRmEntries::where('rm_id', $rm->id)
+            ->orderByDesc('payment_year')
+            ->orderByDesc('payment_month')
+            ->orderByDesc('entry_date')
+            ->orderByDesc('id')
+            ->first();
+
         $lastEntry = Helper::getLastEntry($rm->id);
-        $data = ['rm_data' => $rm, 'payment_summary' => $lastEntry];
-        Helper::sendResponse('Rm Detail', 1, $data);
+
+        $defaulterInfo = $this->calculateDefaulterDetails($rm, $latestEntryModel);
+
+        $data = [
+            'rm_data'         => $rm,
+            'payment_summary' => $lastEntry,
+            'defaulter_info'  => $defaulterInfo,
+        ];
+
+        return Helper::sendResponse('Rm Detail', 1, $data);
     }
 
     public function getRmEntries(Request $request)
@@ -98,7 +254,7 @@ class CustomersController extends Controller
         }
 
 
-        $entries = $query->paginate(20);
+        $entries = $query->orderBy('entry_date', 'desc')->paginate(20);
 
         // Transform paginated items in place so pagination metadata stays intact
         $entries->getCollection()->transform(function (SavingRmEntries $entry) {
